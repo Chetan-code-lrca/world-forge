@@ -1,0 +1,128 @@
+{
+  "seed": 42,
+  "strategy": "random episode-level split",
+  "total_episodes": 22,
+  "counts": {
+    "train": 18,
+    "validation": 2,
+    "test": 2
+  },
+  "splits": {
+    "train": [
+      {
+        "group": "9xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000899"
+      },
+      {
+        "group": "10xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000999"
+      },
+      {
+        "group": "10xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000002"
+      },
+      {
+        "group": "8xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000200"
+      },
+      {
+        "group": "6xx",
+        "chunk": "chunk-001",
+        "episode": "episode_001799"
+      },
+      {
+        "group": "7xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000399"
+      },
+      {
+        "group": "8xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000399"
+      },
+      {
+        "group": "9xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000300"
+      },
+      {
+        "group": "6xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000000"
+      },
+      {
+        "group": "7xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000599"
+      },
+      {
+        "group": "9xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000000"
+      },
+      {
+        "group": "8xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000000"
+      },
+      {
+        "group": "7xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000000"
+      },
+      {
+        "group": "10xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000001"
+      },
+      {
+        "group": "7xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000200"
+      },
+      {
+        "group": "10xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000667"
+      },
+      {
+        "group": "8xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000599"
+      },
+      {
+        "group": "6xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000600"
+      }
+    ],
+    "validation": [
+      {
+        "group": "6xx",
+        "chunk": "chunk-001",
+        "episode": "episode_001199"
+      },
+      {
+        "group": "10xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000000"
+      }
+    ],
+    "test": [
+      {
+        "group": "10xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000334"
+      },
+      {
+        "group": "9xx",
+        "chunk": "chunk-000",
+        "episode": "episode_000599"
+      }
+    ]
+  }
+}
