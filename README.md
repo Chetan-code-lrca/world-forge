@@ -300,6 +300,26 @@ Scripts should be run from the repository root with the project virtual environm
 ## Development Progress
 
 ### Completed
+- [x] VPT dataset acquisition, action conversion, manifest, and temporal alignment tests.
+- [x] Wan2.1 VAE integration, streaming latent encoder, and reconstruction evaluation.
+- [x] Episode-level split generator with deterministic seed and leakage checks.
+- [x] Compact action-conditioned DiT architecture and latent sequence dataset.
+- [x] Initial epsilon-prediction training utilities, train/validation split filtering, CLI, and tests.
+
+### In Progress
+- [ ] Benchmark VAE encoding time, peak GPU memory, and storage per episode.
+- [ ] Encode sufficient episodes in both train and validation splits.
+- [ ] Run and evaluate real DiT training; inspect loss curves and checkpoint behavior.
+- [ ] Implement DDIM inference and action-conditioned autoregressive rollout.
+- [ ] Validate left/right camera controllability and 30+ frame consistency.
+- [ ] Integrate the React/WebRTC playground and measure DataChannel latency.
+
+The training implementation is an initial baseline. It has not yet been run
+against the local latent dataset, and no model quality claim is made.
+
+
+
+### Completed
 
 - [x] Initial VPT dataset acquisition and inspection.
 - [x] Keyboard/mouse action conversion.
