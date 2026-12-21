@@ -6,3 +6,8 @@ __pycache__/
 .pytest_cache/
 
 outputs/recon/
+
+# Training outputs and checkpoints
+outputs/dit/
+*.pt
+*.pth
