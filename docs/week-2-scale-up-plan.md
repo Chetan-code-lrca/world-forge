@@ -2,97 +2,66 @@
 
 ## Objective
 
-Expand the existing VPT training dataset to provide the DiT training workstream
-with more action-conditioned video sequences while preserving episode-level
-separation and reproducibility.
+Expand the existing VPT training dataset for action-conditioned DiT training
+while preserving episode-level separation and reproducibility.
 
-## Verified Starting Point
+## Verified starting point
 
-- Two VPT episodes have been downloaded and VAE-encoded.
+- 22 VPT episodes are listed in the dataset manifest.
 - The selected VAE is Wan2.1-T2V-1.3B.
-- Saved latents are raw Gaussian means with 16 channels and spatial dimensions
+- Two episodes currently have encoded latent metadata.
+- Saved latents use raw Gaussian means with 16 channels and spatial dimensions
   45x80.
-- The existing reconstruction evaluation is documented in
-  [VAE reconstruction quality check](vae-reconstruction.md).
+- The episode split is deterministic (seed 42): 18 train, 2 validation, 2 test.
 
-These facts describe the current baseline; they do not establish that the
-dataset is sufficient for DiT training.
+These facts do not establish that the dataset is yet sufficient for model
+training or evaluation.
 
-## Planned Work
-
-### 1. Dataset inventory
-
-- Audit the `vpt_contractor` repository using Hugging Face repository metadata.
-- Identify episodes with both video (`.mp4`) and action annotations (`.parquet`).
-- Select 20 additional candidate episodes, distributed across different
-  folders rather than choosing consecutive episodes.
-- Record exact file sizes from repository metadata.
-- Check episode identifiers and paths to avoid ambiguous video/annotation
-  pairings.
-
-No additional episodes have been downloaded as part of this planning stage.
-
-### 2. Encoding benchmark and capacity estimate
-
-Before scaling up, measure the existing encoding pipeline using an already
-downloaded episode, subject to approval.
-
-Record:
-- Encoding wall-clock time per episode.
-- Peak GPU memory allocated and reserved.
-- Video storage per episode.
-- Encoded latent storage per episode.
-
-Use measured values to estimate the time and storage required for the
-additional episodes. Estimates must be distinguished from measured results.
-
-### 3. Episode-level data split
-
-Keep all frames from an episode in exactly one split. Never split individual
-frames from the same episode across training, validation, and test sets.
-
-Proposed configuration:
-- Seed: 42.
-- Target proportions: approximately 80% train, 10% validation, 10% test.
-- Split manifest: `splits.json`.
-
-The final episode count and split assignments must be confirmed after the
-inventory is complete. For 22 total episodes, a practical allocation is
-18 train, 2 validation, and 2 test.
-
-### 4. Data integrity checks
-
-Before training:
-- Confirm each selected episode has its expected video and annotation files.
-- Verify frame and action counts and timestamp consistency.
-- Check that split membership is mutually exclusive.
-- Record the dataset manifest and split seed.
-- Keep raw datasets and generated latent outputs out of Git.
-
-## Approval Gates
-
-Do not begin bulk downloading, encoding, or split generation until the
-following have been reviewed:
-
-1. Candidate episode list and exact repository file sizes.
-2. Encoding benchmark and GPU memory measurements.
-3. Estimated storage requirements against available disk capacity.
-4. Proposed episode-level split.
-
-## Status
+## Work status
 
 | Work item | Status |
 |---|---|
-| Initial two-episode baseline | Complete |
-| Repository metadata inventory | Pending |
-| Twenty additional episode candidates | Pending review |
-| Encoding benchmark | Pending approval |
-| Storage and runtime estimate | Pending measurements |
-| Episode-level split manifest | Proposed; not generated |
-| Bulk download and encoding | Not started |
+| Repository metadata inventory and episode selection | Complete |
+| Resumable download and manifest tooling | Implemented |
+| Initial two-episode VAE baseline | Complete |
+| VAE encoding benchmark (time/VRAM/storage) | Pending measured report |
+| Deterministic episode-level split generator | Implemented and tested |
+| Episode-level split integrity checks | Passed for 22 listed episodes |
+| Encode all selected training/validation episodes | Pending |
+| Action-conditioned DiT architecture | Implemented and unit-tested |
+| Epsilon-prediction training loop and CLI | Implemented; local run pending |
+| DDIM inference and autoregressive rollout | Pending |
+| React/WebRTC integration and latency audit | Pending |
 
-## Scope Boundaries
+## Split and integrity rules
 
-This plan does not change the VAE, DiT architecture, action schema, temporal
-alignment analysis, or dataset selection strategy. Other datasets remain
-outside this scale-up task.
+- Keep every episode entirely within one split.
+- Never move an episode to another split merely because its latent is missing.
+- The training entry point uses only episodes with latent metadata in their
+  assigned train or validation split.
+- The test split is not used during training or validation.
+- Raw datasets and generated latent tensors/checkpoints stay out of Git.
+
+## Approval and capacity gates
+
+Before bulk encoding:
+1. Review the exact episode list and repository file sizes.
+2. Measure encoding wall-clock time and peak GPU memory.
+3. Measure source video and latent storage per episode.
+4. Estimate total runtime/storage and compare with available capacity.
+
+## Training readiness
+
+The training baseline is available via `scripts/train_dit.py` and documented
+in [DiT training](dit-training.md). A real training run still requires at
+least one encoded episode in both train and validation splits. With only two
+latent episodes present, check their split membership before running.
+
+No trained checkpoint, DDIM sampler, few-step inference result, or world-model
+quality claim is currently established.
+
+## Scope boundaries
+
+The primary dataset remains VPT Minecraft Contractor data. Do not mix other
+datasets or incompatible action spaces into this training pipeline. Pickup
+and obstacle-avoidance behavior remain unverified stretch goals.
