@@ -260,3 +260,24 @@ def test_same_episode_name_loads_from_distinct_composite_directories(tmp_path):
 
     assert len(dataset.episodes) == 2
     assert len(dataset) == 4
+
+
+def test_selected_episode_ignores_unencoded_unselected_episode(tmp_path):
+    encoded = create_episode(tmp_path, "episode_encoded")
+    unencoded = dict(encoded)
+    unencoded["episode"] = "episode_unencoded"
+
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"episodes": [encoded, unencoded]}))
+
+    dataset = LatentSequenceDataset(
+        manifest,
+        latent_root=tmp_path / "latents",
+        history_length=1,
+        exclude_gui=False,
+        episode_names=["episode_encoded"],
+    )
+
+    assert len(dataset.episodes) == 1
+    assert dataset.episodes[0]["metadata"].name == "episode_encoded"
+    assert len(dataset) > 0

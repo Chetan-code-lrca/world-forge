@@ -58,8 +58,9 @@ def manifest_episode_id(item: dict) -> str:
 def load_latent_index(
     manifest_path: str | Path,
     latent_root: str | Path | None = None,
+    episode_ids: set[str] | None = None,
 ) -> list[LatentEpisode]:
-    """Load and validate latent files against a VPT episode manifest."""
+    """Load and validate latent files, optionally for selected episode IDs."""
     manifest_path = Path(manifest_path)
     if not manifest_path.is_file():
         raise FileNotFoundError(manifest_path)
@@ -88,6 +89,11 @@ def load_latent_index(
         name = item.get("episode")
         episode_id = manifest_episode_id(item)
 
+        if episode_ids is not None and (
+            episode_id not in episode_ids and name not in episode_ids
+        ):
+            continue
+
         if episode_id in seen:
             raise ValueError(f"Duplicate episode ID: {episode_id}")
         seen.add(episode_id)
@@ -105,8 +111,33 @@ def load_latent_index(
         episode_dir = root / episode_id
         metadata_path = episode_dir / "metadata.json"
 
-        if not metadata_path.is_file() and episode_id != name:
-            raise FileNotFoundError(metadata_path)
+        # Support legacy bare-name directories only when their recorded
+        # source video matches this exact manifest episode.
+        if not metadata_path.is_file():
+            legacy_dir = root / name
+            legacy_metadata = legacy_dir / "metadata.json"
+
+            if legacy_metadata.is_file():
+                try:
+                    legacy_info = json.loads(
+                        legacy_metadata.read_text(encoding="utf-8")
+                    )
+                except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                    raise ValueError(
+                        f"Invalid metadata for legacy episode {name}"
+                    ) from exc
+
+                source_video = legacy_info.get("source_video", "")
+                expected_suffix = (
+                    f"/{item.get('group')}/videos/{item.get('chunk')}/"
+                    f"observation.images/{name}.mp4"
+                )
+
+                if isinstance(source_video, str) and source_video.endswith(
+                    expected_suffix
+                ):
+                    episode_dir = legacy_dir
+                    metadata_path = legacy_metadata
 
         if not metadata_path.is_file():
             raise FileNotFoundError(metadata_path)

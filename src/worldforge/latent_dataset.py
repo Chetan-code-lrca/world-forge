@@ -39,9 +39,10 @@ class LatentSequenceDataset(Dataset):
         self.episodes: list[dict[str, Any]] = []
         self.samples: list[tuple[int, int]] = []
 
-        indexed = load_latent_index(manifest_path, latent_root)
         selected = set(episode_names) if episode_names is not None else None
-
+        indexed = load_latent_index(
+            manifest_path, latent_root, episode_ids=selected
+        )
         if selected is not None and not selected:
             raise ValueError("episode_names must not be empty")
 

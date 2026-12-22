@@ -43,8 +43,33 @@ def available_latent_episode_ids(manifest_path: str | Path, latent_root: str | P
         if not isinstance(item, dict):
             raise ValueError("Manifest episode entries must be objects")
         episode_id = manifest_episode_id(item)
-        if (root / episode_id / "metadata.json").is_file():
+        composite_metadata = root / episode_id / "metadata.json"
+        legacy_metadata = root / item["episode"] / "metadata.json"
+
+        if composite_metadata.is_file():
             available.add(episode_id)
+            continue
+
+        if legacy_metadata.is_file():
+            try:
+                metadata = json.loads(
+                    legacy_metadata.read_text(encoding="utf-8")
+                )
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                raise ValueError(
+                    f"Invalid latent metadata for {episode_id}"
+                ) from exc
+
+            source_video = metadata.get("source_video", "")
+            expected_suffix = (
+                f"/{item.get('group')}/videos/{item.get('chunk')}/"
+                f"observation.images/{item['episode']}.mp4"
+            )
+
+            if isinstance(source_video, str) and source_video.endswith(
+                expected_suffix
+            ):
+                available.add(episode_id)
     return available
 
 
