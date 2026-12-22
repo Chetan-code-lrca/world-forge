@@ -11,3 +11,6 @@ outputs/recon/
 outputs/dit/
 *.pt
 *.pth
+
+# Temporary DiT smoke-test outputs
+outputs/dit-smoke/
