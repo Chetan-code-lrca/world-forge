@@ -1,17 +1,97 @@
 """Training utilities for action-conditioned latent diffusion."""
 from __future__ import annotations
+
 import json
 import math
 import random
 from pathlib import Path
 from typing import Any
+
 import numpy as np
 import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
+
 from worldforge.dit import ActionConditionedDiT
 from worldforge.latent_dataset import LatentSequenceDataset
 from worldforge.latent_index import manifest_episode_id
+
+
+class ActionNormalizer:
+    """Standardize mouse deltas while preserving keyboard action values."""
+
+    def __init__(
+        self,
+        mouse_mean: torch.Tensor | list[float],
+        mouse_std: torch.Tensor | list[float],
+    ) -> None:
+        mean = torch.as_tensor(mouse_mean, dtype=torch.float32).flatten()
+        std = torch.as_tensor(mouse_std, dtype=torch.float32).flatten()
+
+        if mean.shape != (2,) or std.shape != (2,):
+            raise ValueError("mouse_mean and mouse_std must each contain 2 values")
+        if not torch.isfinite(mean).all() or not torch.isfinite(std).all():
+            raise ValueError("Normalizer statistics must be finite")
+        if (std <= 0).any():
+            raise ValueError("mouse_std values must be positive")
+
+        self.mouse_mean = mean
+        self.mouse_std = std
+
+    @classmethod
+    def fit(cls, dataset: LatentSequenceDataset) -> "ActionNormalizer":
+        """Fit on valid aggregated transitions from the supplied dataset."""
+        valid_actions = []
+
+        for episode in dataset.episodes:
+            actions = episode["actions"]
+            valid = torch.as_tensor(episode["valid"], dtype=torch.bool)
+
+            if actions.ndim != 2 or actions.shape[1] < 2:
+                raise ValueError("Episode actions must have at least 2 dimensions")
+            if valid.shape != (actions.shape[0],):
+                raise ValueError("Episode validity mask does not match actions")
+
+            selected = actions[valid]
+            if selected.numel():
+                valid_actions.append(selected[:, :2])
+
+        if not valid_actions:
+            raise ValueError("No valid training actions available for normalization")
+
+        mouse = torch.cat(valid_actions, dim=0).float()
+        if not torch.isfinite(mouse).all():
+            raise ValueError("Training mouse actions contain non-finite values")
+
+        mean = mouse.mean(dim=0)
+        std = mouse.std(dim=0, unbiased=False)
+
+        # A constant mouse dimension should remain unchanged after centering.
+        std = torch.where(std > 1e-8, std, torch.ones_like(std))
+        return cls(mean, std)
+
+    def normalize(self, actions: torch.Tensor) -> torch.Tensor:
+        """Normalize mouse dimensions 0 and 1; preserve remaining dimensions."""
+        if actions.ndim < 1 or actions.shape[-1] < 2:
+            raise ValueError("Actions must have at least 2 dimensions")
+
+        result = actions.clone()
+        mean = self.mouse_mean.to(device=actions.device, dtype=actions.dtype)
+        std = self.mouse_std.to(device=actions.device, dtype=actions.dtype)
+        result[..., :2] = (result[..., :2] - mean) / std
+        return result
+
+    def state_dict(self) -> dict[str, list[float]]:
+        return {
+            "mouse_mean": self.mouse_mean.tolist(),
+            "mouse_std": self.mouse_std.tolist(),
+            "normalized_dimensions": [0, 1],
+            "unchanged_dimensions": "2 onward",
+        }
+
+    @classmethod
+    def from_state_dict(cls, state: dict[str, Any]) -> "ActionNormalizer":
+        return cls(state["mouse_mean"], state["mouse_std"])
 
 
 def load_split_episode_ids(splits_path: str | Path, split_name: str) -> list[str]:
@@ -122,6 +202,7 @@ def diffusion_loss(model: ActionConditionedDiT, batch: dict[str, torch.Tensor],
 
 
 def _run_epoch(model, loader, optimizer, device, noise_steps, grad_clip,
+               action_normalizer: ActionNormalizer | None = None,
                max_batches: int | None = None) -> float:
     training = optimizer is not None
     model.train(training)
@@ -132,6 +213,13 @@ def _run_epoch(model, loader, optimizer, device, noise_steps, grad_clip,
             if max_batches is not None and index >= max_batches:
                 break
             batch = _move_batch(raw, device)
+            if action_normalizer is not None:
+                batch["history_actions"] = action_normalizer.normalize(
+                    batch["history_actions"]
+                )
+                batch["target_action"] = action_normalizer.normalize(
+                    batch["target_action"]
+                )
             if training:
                 optimizer.zero_grad(set_to_none=True)
             with torch.autocast(device_type="cuda", dtype=torch.float16,
@@ -170,6 +258,7 @@ def train(manifest_path: str | Path, splits_path: str | Path,
         torch.cuda.manual_seed_all(seed)
     train_data, val_data = create_split_datasets(
         manifest_path, splits_path, latent_root, history_length, exclude_gui)
+    action_normalizer = ActionNormalizer.fit(train_data)
     train_loader = DataLoader(train_data, batch_size=batch_size, shuffle=True,
                               num_workers=workers,
                               pin_memory=torch.cuda.is_available())
@@ -189,9 +278,14 @@ def train(manifest_path: str | Path, splits_path: str | Path,
     best = float("inf")
     history = []
     for epoch in range(1, epochs + 1):
-        train_loss = _run_epoch(model, train_loader, optimizer, device,
-                                noise_steps, 1.0, max_train_batches)
-        val_loss = _run_epoch(model, val_loader, None, device, noise_steps, 1.0)
+        train_loss = _run_epoch(
+            model, train_loader, optimizer, device, noise_steps, 1.0,
+            action_normalizer, max_train_batches
+        )
+        val_loss = _run_epoch(
+            model, val_loader, None, device, noise_steps, 1.0,
+            action_normalizer
+        )
         history.append({"epoch": epoch, "train_loss": train_loss,
                         "validation_loss": val_loss})
         if val_loss < best:
@@ -200,6 +294,7 @@ def train(manifest_path: str | Path, splits_path: str | Path,
                         "model_config": {"latent_channels": channels,
                                          "action_dim": sample["target_action"].numel(),
                                          "history_length": history_length},
+                        "action_normalizer": action_normalizer.state_dict(),
                         "epoch": epoch, "train_loss": train_loss,
                         "validation_loss": val_loss, "seed": seed},
                        out / "best.pt")

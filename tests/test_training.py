@@ -63,3 +63,134 @@ def test_diffusion_loss_backpropagates():
     assert torch.isfinite(loss)
     loss.backward()
     assert any(p.grad is not None for p in model.parameters())
+
+
+def test_action_normalizer_standardizes_mouse_and_preserves_keyboard():
+    from worldforge.training import ActionNormalizer
+
+    actions = torch.tensor([
+        [1.0, 10.0, 1.0, 0.0],
+        [3.0, 20.0, 0.0, 1.0],
+        [5.0, 30.0, 1.0, 1.0],
+    ])
+    normalizer = ActionNormalizer(
+        mouse_mean=actions[:, :2].mean(dim=0),
+        mouse_std=actions[:, :2].std(dim=0, unbiased=False),
+    )
+
+    result = normalizer.normalize(actions)
+
+    assert torch.allclose(result[:, :2].mean(dim=0), torch.zeros(2))
+    assert torch.allclose(
+        result[:, :2].std(dim=0, unbiased=False), torch.ones(2)
+    )
+    assert torch.equal(result[:, 2:], actions[:, 2:])
+
+
+def test_action_normalizer_handles_zero_variance():
+    from worldforge.training import ActionNormalizer
+
+    normalizer = ActionNormalizer([5.0, 10.0], [1.0, 2.0])
+    actions = torch.tensor([
+        [5.0, 10.0, 1.0],
+        [5.0, 10.0, 0.0],
+    ])
+
+    result = normalizer.normalize(actions)
+
+    assert torch.equal(result[:, :2], torch.zeros(2, 2))
+    assert torch.equal(result[:, 2:], actions[:, 2:])
+
+
+def test_action_normalizer_state_round_trip():
+    from worldforge.training import ActionNormalizer
+
+    original = ActionNormalizer([2.0, -3.0], [4.0, 5.0])
+    restored = ActionNormalizer.from_state_dict(original.state_dict())
+    actions = torch.tensor([[6.0, 2.0, 1.0]])
+
+    assert torch.equal(
+        original.normalize(actions),
+        restored.normalize(actions),
+    )
+
+
+def test_action_normalizer_fit_uses_only_valid_transitions():
+    from worldforge.training import ActionNormalizer
+
+    class FakeDataset:
+        episodes = [
+            {
+                "actions": torch.tensor([
+                    [1.0, 10.0, 1.0],
+                    [3.0, 20.0, 0.0],
+                    [1000.0, 1000.0, 1.0],
+                ]),
+                "valid": [True, True, False],
+            },
+            {
+                "actions": torch.tensor([
+                    [5.0, 30.0, 1.0],
+                    [7.0, 40.0, 0.0],
+                ]),
+                "valid": [True, True],
+            },
+        ]
+
+    normalizer = ActionNormalizer.fit(FakeDataset())
+
+    expected = torch.tensor([4.0, 25.0])
+    assert torch.allclose(normalizer.mouse_mean, expected)
+
+
+def test_run_epoch_normalizes_history_and_target_actions(monkeypatch):
+    from worldforge.training import ActionNormalizer, _run_epoch
+
+    captured = {}
+
+    class FakeModel(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.weight = torch.nn.Parameter(torch.tensor(1.0))
+
+    def fake_diffusion_loss(model, batch, noise_steps):
+        captured["history_actions"] = batch["history_actions"].clone()
+        captured["target_action"] = batch["target_action"].clone()
+        return model.weight.square()
+
+    monkeypatch.setattr(
+        "worldforge.training.diffusion_loss",
+        fake_diffusion_loss,
+    )
+
+    batch = {
+        "history_latents": torch.zeros(1, 2, 1, 2, 2),
+        "history_actions": torch.tensor([[[2.0, 10.0, 1.0],
+                                          [4.0, 20.0, 0.0]]]),
+        "target_latent": torch.zeros(1, 1, 2, 2),
+        "target_action": torch.tensor([[6.0, 30.0, 1.0]]),
+    }
+
+    normalizer = ActionNormalizer([2.0, 10.0], [2.0, 10.0])
+    model = FakeModel()
+
+    loss = _run_epoch(
+        model=model,
+        loader=[batch],
+        optimizer=None,
+        device=torch.device("cpu"),
+        noise_steps=8,
+        grad_clip=1.0,
+        action_normalizer=normalizer,
+    )
+
+    assert loss == pytest.approx(1.0)
+    assert torch.allclose(
+        captured["history_actions"],
+        torch.tensor([[[0.0, 0.0, 1.0],
+                       [1.0, 1.0, 0.0]]]),
+    )
+    assert torch.allclose(
+        captured["target_action"],
+        torch.tensor([[2.0, 2.0, 1.0]]),
+    )
