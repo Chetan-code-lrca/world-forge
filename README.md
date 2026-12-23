@@ -113,11 +113,17 @@ Before training:
 The default historical-latent noise standard deviation is `0.01`. It can be
 disabled with `--history-noise-std 0`.
 
-A 200-step overfit diagnostic was run on 64 fixed training samples. Its final
-10-step mean loss was lower than its first 10-step mean loss and below 1.0.
-This is a bounded optimization diagnostic only; it is not evidence that the
-model generates convincing frames, follows camera actions, or remains
-consistent over long rollouts.
+A five-epoch real-data training run completed on an NVIDIA RTX 4050 Laptop GPU
+with batch size 2 and 17,267 training / 2,432 validation sequence samples.
+Training loss decreased from 0.749031 to 0.708946, and validation loss decreased
+from 0.719835 to 0.706487. The best checkpoint and per-epoch history were saved
+locally under `outputs/dit-a5-training/`. This verifies the training pipeline
+on the selected real-data splits; it does not establish visual generation
+quality, camera-action controllability, or long-rollout consistency.
+
+The separate 200-step overfit diagnostic on 64 fixed samples also passed its
+bounded optimization criterion. See [DiT training documentation](docs/dit-training.md)
+for both experiment records and their limitations.
 
 See [DiT training documentation](docs/dit-training.md).
 
@@ -212,8 +218,9 @@ PYTHONPATH=src python scripts/train_dit.py \
   --history-noise-std 0
 ```
 
-Training outputs are written under `outputs/dit/`, including `best.pt` and
-`history.json`. These outputs must not be committed.
+Training outputs are written under the selected output directory (default:
+`outputs/dit/`), including `best.pt` and `history.json`. These outputs must
+not be committed.
 
 ## Validation status
 
@@ -224,11 +231,16 @@ Training outputs are written under `outputs/dit/`, including `best.pt` and
   17,267 training samples and 2,432 validation samples.
 - The default history shape is `[4, 16, 45, 80]`; the target shape is
   `[16, 45, 80]`.
-- A 200-step fixed-subset overfit diagnostic completed on an NVIDIA RTX 4050
-  Laptop GPU. The first 10-step mean loss was 1.287458 and the last 10-step
-  mean loss was 0.997122.
-- The complete project test suite passed with 107 tests at the time this
-  documentation was prepared.
+- A five-epoch real-data DiT run completed on an NVIDIA RTX 4050 Laptop GPU
+  with batch size 2. Training loss decreased from 0.749031 to 0.708946;
+  validation loss decreased from 0.719835 to 0.706487.
+- The best checkpoint was saved locally at
+  `outputs/dit-a5-training/best.pt`; per-epoch metrics are in the ignored
+  `outputs/dit-a5-training/history.json`.
+- A separate 200-step fixed-subset overfit diagnostic completed. Its first
+  10-step mean loss was 1.287458 and its last 10-step mean loss was 0.997122.
+- The complete project test suite passed with 107 tests after the A4 changes;
+  the five-epoch training run is a separate experiment, not a new test-suite run.
 - Python compilation checks passed for the training and helper scripts.
 
 These checks validate data handling and training code paths. They do not
@@ -247,7 +259,7 @@ establish full-dataset training quality or generation quality.
 | Training-only action normalization | Implemented and tested |
 | Historical-latent noise augmentation | Implemented and tested |
 | Small-subset DiT overfit diagnostic | Passed |
-| Full real-data DiT training run | Not yet verified |
+| Five-epoch real-data DiT training baseline | Completed; generation quality not yet evaluated |
 | DDIM sampling | Pending |
 | Autoregressive rollout | Pending |
 | Left/right camera controllability | Pending |
