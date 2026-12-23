@@ -173,14 +173,46 @@ PYTHONPATH=src python scripts/overfit_dit.py
 
 ## Training
 
-From the repository root with the project environment activated:
+From the repository root with the project environment activated, the following
+five-epoch baseline was run on an NVIDIA GeForce RTX 4050 Laptop GPU with
+approximately 6 GiB VRAM:
 
 ```bash
-PYTHONPATH=src python scripts/train_dit.py \
+PYTHONPATH=src PYTHONUNBUFFERED=1 python scripts/train_dit.py \
   --epochs 5 \
-  --batch-size 1 \
-  --workers 0
+  --batch-size 2 \
+  --workers 0 \
+  --output-dir outputs/dit-a5-training
 ```
+
+The run processed the full training and validation datasets each epoch:
+17,267 training sequence samples and 2,432 validation sequence samples.
+Observed results:
+
+| Epoch | Training loss | Validation loss |
+|---:|---:|---:|
+| 1 | 0.749031 | 0.719835 |
+| 2 | 0.717175 | 0.715649 |
+| 3 | 0.712156 | 0.711110 |
+| 4 | 0.711348 | 0.706622 |
+| 5 | 0.708946 | 0.706487 |
+
+The best validation loss was **0.706487** at epoch 5. The checkpoint was saved
+to `outputs/dit-a5-training/best.pt`; the epoch history was saved to
+`outputs/dit-a5-training/history.json`. Both are local artifacts and must not
+be committed.
+
+This is evidence that the training pipeline completed on the selected real-data
+splits and that the recorded losses decreased over these five epochs. It is not
+evidence of generated-frame quality, correct left/right camera movement, or
+30+ frame object consistency. The five-epoch run is a baseline, not a claim of
+converged or production-ready world generation.
+
+A separate bounded benchmark also completed for one epoch with batch size 2
+and 50 training batches (training loss 1.192627, validation loss 1.062670).
+A one-epoch batch-size-1 smoke test completed with training loss 1.325816 and
+validation loss 1.307490. These are pipeline checks with different training
+budgets and should not be compared as controlled convergence experiments.
 
 For a bounded one-epoch smoke run:
 
@@ -196,11 +228,19 @@ GPUs. The inspected development GPU is an NVIDIA RTX 4050 Laptop GPU with
 approximately 6 GiB of VRAM. Monitor memory use and runtime before attempting
 long training runs.
 
-Outputs are written to:
+Outputs are written under the directory supplied with `--output-dir`.
+The default is:
 
 ```text
 outputs/dit/best.pt
 outputs/dit/history.json
+```
+
+The verified five-epoch baseline used:
+
+```text
+outputs/dit-a5-training/best.pt
+outputs/dit-a5-training/history.json
 ```
 
 Checkpoints and training outputs must not be committed.
@@ -217,7 +257,9 @@ The primary recorded metrics are:
 - Validation epsilon-prediction MSE loss.
 - Best validation loss used for checkpoint selection.
 
-The training history is written to `outputs/dit/history.json`.
+The training history is written to `history.json` inside the selected output
+directory (default: `outputs/dit/history.json`). The five-epoch baseline
+history is at `outputs/dit-a5-training/history.json`.
 
 Validation loss is stochastic because fresh diffusion noise and timesteps are
 sampled during evaluation. Small epoch-to-epoch changes should therefore not
@@ -254,7 +296,8 @@ inputs, and metric implementation are available.
 
 ## Limitations and next milestones
 
-- Full real-data DiT training has not yet been verified.
+- A five-epoch real-data DiT baseline has completed, but it is not a
+  convergence or generation-quality claim.
 - The small-subset overfit diagnostic is not a generation-quality evaluation.
 - DDIM sampling is not implemented.
 - Autoregressive rollout is not implemented.
@@ -264,7 +307,8 @@ inputs, and metric implementation are available.
 - 30+ frame object consistency has not been established.
 - React/WebRTC interactive generation is not implemented.
 
-The next training milestone is a controlled real-data training run with
-recorded train/validation curves and checkpoint inspection. Sampling and
-generated-output evaluation should follow only after the training stage is
-verified.
+The next milestone is to implement and test a sampler that restores the
+checkpoint's model, action-normalizer, and latent-normalizer states. Then
+evaluate generated frames for left/right action adherence and temporal
+consistency. The current training baseline alone does not satisfy those
+mid-review generation tests.
