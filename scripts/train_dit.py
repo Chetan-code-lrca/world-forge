@@ -36,12 +36,22 @@ def main() -> None:
     parser.add_argument("--batch-size", type=int, default=1)
     parser.add_argument("--learning-rate", type=float, default=1e-4)
     parser.add_argument("--history-length", type=int, default=4)
+    parser.add_argument("--patch-size", type=int, default=5)
+    parser.add_argument("--dimension", type=int, default=128)
+    parser.add_argument("--depth", type=int, default=4)
+    parser.add_argument("--heads", type=int, default=4)
     parser.add_argument("--noise-steps", type=int, default=1000)
     parser.add_argument("--workers", type=int, default=0)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--include-gui", action="store_true")
     parser.add_argument("--max-train-batches", type=int)
     parser.add_argument("--history-noise-std", type=float, default=0.01)
+    parser.add_argument(
+        "--prediction-type",
+        choices=("epsilon", "v"),
+        default="epsilon",
+        help="Diffusion model prediction target.",
+    )
 
     args = parser.parse_args()
 
@@ -54,6 +64,10 @@ def main() -> None:
         batch_size=args.batch_size,
         learning_rate=args.learning_rate,
         history_length=args.history_length,
+        patch_size=args.patch_size,
+        dimension=args.dimension,
+        depth=args.depth,
+        heads=args.heads,
         noise_steps=args.noise_steps,
         workers=args.workers,
         seed=args.seed,
@@ -61,6 +75,7 @@ def main() -> None:
         max_train_batches=args.max_train_batches,
         latent_stats_path=args.latent_stats,
         history_noise_std=args.history_noise_std,
+        prediction_type=args.prediction_type,
     )
 
     print(json.dumps(result, indent=2))
