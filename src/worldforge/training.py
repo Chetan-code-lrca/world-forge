@@ -207,15 +207,21 @@ def diffusion_loss(
     noise_steps: int = 1000,
     beta_start: float = 1e-4,
     beta_end: float = 2e-2,
+    prediction_type: str = "epsilon",
 ) -> torch.Tensor:
+    """Compute diffusion loss using epsilon or velocity prediction."""
     if noise_steps < 2:
         raise ValueError("noise_steps must be >= 2")
     if not 0 < beta_start < beta_end < 1:
         raise ValueError("Require 0 < beta_start < beta_end < 1")
+    if prediction_type not in {"epsilon", "v"}:
+        raise ValueError("prediction_type must be 'epsilon' or 'v'")
 
     target = batch["target_latent"]
     size = target.shape[0]
-    betas = torch.linspace(beta_start, beta_end, noise_steps, device=target.device)
+    betas = torch.linspace(
+        beta_start, beta_end, noise_steps, device=target.device
+    )
     alpha_bars = torch.cumprod(1.0 - betas, dim=0)
     timestep = torch.randint(0, noise_steps, (size,), device=target.device)
     noise = torch.randn_like(target)
@@ -229,7 +235,13 @@ def diffusion_loss(
         batch["history_actions"],
         batch["target_action"],
     )
-    return F.mse_loss(predicted.float(), noise.float())
+
+    if prediction_type == "epsilon":
+        expected = noise
+    else:
+        expected = alpha.sqrt() * noise - (1 - alpha).sqrt() * target
+
+    return F.mse_loss(predicted.float(), expected.float())
 
 
 def _run_epoch(
@@ -243,7 +255,10 @@ def _run_epoch(
     max_batches: int | None = None,
     latent_normalizer: LatentNormalizer | None = None,
     history_noise_std: float = 0.01,
+    prediction_type: str = "epsilon",
 ) -> float:
+    if prediction_type not in {"epsilon", "v"}:
+        raise ValueError("prediction_type must be 'epsilon' or 'v'")
     if not math.isfinite(history_noise_std) or history_noise_std < 0:
         raise ValueError("history_noise_std must be finite and non-negative")
 
@@ -291,7 +306,12 @@ def _run_epoch(
                 dtype=torch.float16,
                 enabled=device.type == "cuda",
             ):
-                loss = diffusion_loss(model, batch, noise_steps)
+                if prediction_type == "epsilon":
+                    loss = diffusion_loss(model, batch, noise_steps)
+                else:
+                    loss = diffusion_loss(
+                        model, batch, noise_steps, prediction_type=prediction_type
+                    )
 
             if not torch.isfinite(loss):
                 raise FloatingPointError("Non-finite diffusion loss")
@@ -327,7 +347,14 @@ def train(
     max_train_batches: int | None = None,
     latent_stats_path: str | Path = "data/processed/vpt/latent_stats.json",
     history_noise_std: float = 0.01,
+    prediction_type: str = "epsilon",
+    patch_size: int = 5,
+    dimension: int = 128,
+    depth: int = 4,
+    heads: int = 4,
 ) -> dict[str, Any]:
+    if prediction_type not in {"epsilon", "v"}:
+        raise ValueError("prediction_type must be 'epsilon' or 'v'")
     if not math.isfinite(history_noise_std) or history_noise_std < 0:
         raise ValueError("history_noise_std must be finite and non-negative")
     if epochs < 1 or batch_size < 1 or workers < 0:
@@ -399,6 +426,10 @@ def train(
         latent_channels=channels,
         action_dim=sample["target_action"].numel(),
         history_length=history_length,
+        patch_size=patch_size,
+        dimension=dimension,
+        depth=depth,
+        heads=heads,
     )
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -423,6 +454,7 @@ def train(
             max_train_batches,
             latent_normalizer,
             history_noise_std=history_noise_std,
+            prediction_type=prediction_type,
         )
 
         val_loss = _run_epoch(
@@ -434,6 +466,7 @@ def train(
             1.0,
             action_normalizer,
             latent_normalizer=latent_normalizer,
+            prediction_type=prediction_type,
         )
 
         history.append({
@@ -447,14 +480,11 @@ def train(
             torch.save(
                 {
                     "model": model.state_dict(),
-                    "model_config": {
-                        "latent_channels": channels,
-                        "action_dim": sample["target_action"].numel(),
-                        "history_length": history_length,
-                    },
+                    "model_config": model.get_config(),
                     "action_normalizer": action_normalizer.state_dict(),
                     "latent_normalizer": latent_normalizer.state_dict(),
                     "history_noise_std": history_noise_std,
+                    "prediction_type": prediction_type,
                     "epoch": epoch,
                     "train_loss": train_loss,
                     "validation_loss": val_loss,
@@ -483,4 +513,5 @@ def train(
         "latent_shape": [channels, height, width],
         "latent_stats": str(latent_stats_path),
         "history_noise_std": history_noise_std,
+        "prediction_type": prediction_type,
     }

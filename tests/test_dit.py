@@ -132,3 +132,51 @@ def test_rejects_non_divisible_latent_dimensions(model):
             torch.randn(1, 3, 22),
             torch.randn(1, 22),
         )
+
+
+def test_warns_when_output_projection_has_rank_bottleneck():
+    with pytest.warns(UserWarning, match="rank bottleneck"):
+        ActionConditionedDiT(
+            latent_channels=16,
+            action_dim=22,
+            history_length=4,
+            patch_size=5,
+            dimension=128,
+            depth=2,
+            heads=4,
+        )
+
+
+def test_model_config_checkpoint_round_trip(tmp_path):
+    original = ActionConditionedDiT(
+        latent_channels=2,
+        action_dim=6,
+        history_length=3,
+        patch_size=2,
+        dimension=16,
+        depth=2,
+        heads=4,
+    )
+
+    checkpoint_path = tmp_path / "model.pt"
+    torch.save(
+        {
+            "model_config": original.get_config(),
+            "model": original.state_dict(),
+        },
+        checkpoint_path,
+    )
+
+    checkpoint = torch.load(
+        checkpoint_path,
+        map_location="cpu",
+        weights_only=True,
+    )
+
+    rebuilt = ActionConditionedDiT(**checkpoint["model_config"])
+    rebuilt.load_state_dict(checkpoint["model"], strict=True)
+
+    assert rebuilt.get_config() == original.get_config()
+
+    for key, tensor in original.state_dict().items():
+        assert torch.equal(tensor, rebuilt.state_dict()[key])

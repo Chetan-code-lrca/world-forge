@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import warnings
 
 import torch
 from torch import nn
@@ -149,11 +150,23 @@ class ActionConditionedDiT(nn.Module):
         if dimension % heads:
             raise ValueError("dimension must be divisible by heads")
 
+        patch_output_dim = latent_channels * patch_size**2
+        if dimension < patch_output_dim:
+            warnings.warn(
+                f"DiT dimension ({dimension}) is smaller than the "
+                f"per-patch output dimension ({patch_output_dim}); "
+                "the output projection has a rank bottleneck.",
+                UserWarning,
+                stacklevel=2,
+            )
+
         self.latent_channels = latent_channels
         self.action_dim = action_dim
         self.history_length = history_length
         self.patch_size = patch_size
         self.dimension = dimension
+        self.depth = depth
+        self.heads = heads
 
         self.input_projection = nn.Conv2d(
             latent_channels, dimension,
@@ -184,6 +197,18 @@ class ActionConditionedDiT(nn.Module):
         ])
 
         self.final_norm = nn.LayerNorm(dimension)
+
+    def get_config(self) -> dict[str, int]:
+        """Return constructor configuration needed to rebuild this model."""
+        return {
+            "latent_channels": self.latent_channels,
+            "action_dim": self.action_dim,
+            "history_length": self.history_length,
+            "patch_size": self.patch_size,
+            "dimension": self.dimension,
+            "depth": self.depth,
+            "heads": self.heads,
+        }
 
     def forward(
         self,
