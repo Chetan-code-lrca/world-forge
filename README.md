@@ -170,6 +170,7 @@ python3.13 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
+python -m pip install -e .
 python -m pytest -q
 ```
 
@@ -181,19 +182,19 @@ encoding or training. Model weights download from Hugging Face on first use.
 Compute per-channel latent statistics from the training split:
 
 ```bash
-PYTHONPATH=src python scripts/compute_latent_stats.py
+python scripts/compute_latent_stats.py
 ```
 
 Run the small-subset overfit diagnostic:
 
 ```bash
-PYTHONPATH=src python scripts/overfit_dit.py
+python scripts/overfit_dit.py
 ```
 
 Run a bounded one-epoch smoke test:
 
 ```bash
-PYTHONPATH=src python scripts/train_dit.py \
+python scripts/train_dit.py \
   --epochs 1 \
   --batch-size 1 \
   --max-train-batches 1
@@ -202,7 +203,7 @@ PYTHONPATH=src python scripts/train_dit.py \
 Run training with the default historical-latent augmentation:
 
 ```bash
-PYTHONPATH=src python scripts/train_dit.py \
+python scripts/train_dit.py \
   --epochs 5 \
   --batch-size 1 \
   --workers 0
@@ -211,7 +212,7 @@ PYTHONPATH=src python scripts/train_dit.py \
 Disable historical-latent augmentation:
 
 ```bash
-PYTHONPATH=src python scripts/train_dit.py \
+python scripts/train_dit.py \
   --epochs 5 \
   --batch-size 1 \
   --workers 0 \

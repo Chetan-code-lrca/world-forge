@@ -201,6 +201,16 @@ def _move_batch(batch: dict[str, torch.Tensor], device: torch.device):
     }
 
 
+def diffusion_model_timestep(
+    timestep: torch.Tensor,
+    noise_steps: int,
+) -> torch.Tensor:
+    """Convert integer diffusion indices to the model's normalized time input."""
+    if noise_steps < 2:
+        raise ValueError("noise_steps must be >= 2")
+    return timestep.float() / (noise_steps - 1)
+
+
 def diffusion_loss(
     model: ActionConditionedDiT,
     batch: dict[str, torch.Tensor],
@@ -230,7 +240,7 @@ def diffusion_loss(
 
     predicted = model(
         noisy,
-        timestep.float() / (noise_steps - 1),
+        diffusion_model_timestep(timestep, noise_steps),
         batch["history_latents"],
         batch["history_actions"],
         batch["target_action"],
@@ -352,6 +362,7 @@ def train(
     dimension: int = 128,
     depth: int = 4,
     heads: int = 4,
+    time_scale: float = 1.0,
 ) -> dict[str, Any]:
     if prediction_type not in {"epsilon", "v"}:
         raise ValueError("prediction_type must be 'epsilon' or 'v'")
@@ -430,6 +441,7 @@ def train(
         dimension=dimension,
         depth=depth,
         heads=heads,
+        time_scale=time_scale,
     )
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
