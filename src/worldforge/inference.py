@@ -96,6 +96,18 @@ def sample_next_latent(
 
     if history_latents.ndim != 5:
         raise ValueError("history_latents must have shape [B,T,C,H,W]")
+    if not torch.is_floating_point(history_latents):
+        raise ValueError("history_latents must be floating-point")
+    if not torch.is_floating_point(history_actions):
+        raise ValueError("history_actions must be floating-point")
+    if not torch.is_floating_point(target_action):
+        raise ValueError("target_action must be floating-point")
+    if not torch.isfinite(history_latents).all():
+        raise ValueError("history_latents must contain only finite values")
+    if not torch.isfinite(history_actions).all():
+        raise ValueError("history_actions must contain only finite values")
+    if not torch.isfinite(target_action).all():
+        raise ValueError("target_action must contain only finite values")
 
     device = next(model.parameters()).device
     dtype = next(model.parameters()).dtype
@@ -136,6 +148,10 @@ def sample_next_latent(
             raise ValueError(
                 f"initial_noise must have shape {latent_shape}"
             )
+        if not torch.is_floating_point(initial_noise):
+            raise ValueError("initial_noise must be floating-point")
+        if not torch.isfinite(initial_noise).all():
+            raise ValueError("initial_noise must contain only finite values")
         sample = initial_noise.to(device=device, dtype=dtype)
 
     betas = torch.linspace(
