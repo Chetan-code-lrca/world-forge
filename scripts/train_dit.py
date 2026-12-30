@@ -40,6 +40,7 @@ def main() -> None:
     parser.add_argument("--dimension", type=int, default=128)
     parser.add_argument("--depth", type=int, default=4)
     parser.add_argument("--heads", type=int, default=4)
+    parser.add_argument("--time-scale", type=float, default=1.0)
     parser.add_argument("--noise-steps", type=int, default=1000)
     parser.add_argument("--workers", type=int, default=0)
     parser.add_argument("--seed", type=int, default=42)
@@ -68,6 +69,7 @@ def main() -> None:
         dimension=args.dimension,
         depth=args.depth,
         heads=args.heads,
+        time_scale=args.time_scale,
         noise_steps=args.noise_steps,
         workers=args.workers,
         seed=args.seed,

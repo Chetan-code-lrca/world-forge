@@ -156,6 +156,7 @@ def test_model_config_checkpoint_round_trip(tmp_path):
         dimension=16,
         depth=2,
         heads=4,
+        time_scale=1000.0,
     )
 
     checkpoint_path = tmp_path / "model.pt"
@@ -177,6 +178,25 @@ def test_model_config_checkpoint_round_trip(tmp_path):
     rebuilt.load_state_dict(checkpoint["model"], strict=True)
 
     assert rebuilt.get_config() == original.get_config()
+    assert rebuilt.time_scale == 1000.0
 
     for key, tensor in original.state_dict().items():
         assert torch.equal(tensor, rebuilt.state_dict()[key])
+
+
+
+def test_old_model_config_defaults_time_scale_to_one():
+    old_config = {
+        "latent_channels": 2,
+        "action_dim": 6,
+        "history_length": 3,
+        "patch_size": 2,
+        "dimension": 16,
+        "depth": 2,
+        "heads": 4,
+    }
+
+    model = ActionConditionedDiT(**old_config)
+
+    assert model.time_scale == 1.0
+    assert model.get_config()["time_scale"] == 1.0

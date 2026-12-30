@@ -138,6 +138,7 @@ class ActionConditionedDiT(nn.Module):
         depth: int = 4,
         heads: int = 4,
         dropout: float = 0.0,
+        time_scale: float = 1.0,
     ) -> None:
         super().__init__()
 
@@ -149,6 +150,9 @@ class ActionConditionedDiT(nn.Module):
 
         if dimension % heads:
             raise ValueError("dimension must be divisible by heads")
+
+        if not math.isfinite(time_scale) or time_scale <= 0:
+            raise ValueError("time_scale must be finite and positive")
 
         patch_output_dim = latent_channels * patch_size**2
         if dimension < patch_output_dim:
@@ -167,6 +171,7 @@ class ActionConditionedDiT(nn.Module):
         self.dimension = dimension
         self.depth = depth
         self.heads = heads
+        self.time_scale = float(time_scale)
 
         self.input_projection = nn.Conv2d(
             latent_channels, dimension,
@@ -208,6 +213,7 @@ class ActionConditionedDiT(nn.Module):
             "dimension": self.dimension,
             "depth": self.depth,
             "heads": self.heads,
+            "time_scale": self.time_scale,
         }
 
     def forward(
@@ -269,7 +275,7 @@ class ActionConditionedDiT(nn.Module):
         )
 
         time_condition = self.time_embedding(
-            timestep.reshape(-1).expand(batch)
+            timestep.reshape(-1).expand(batch) * self.time_scale
         )
 
         target_condition = self.action_embedding(target_action)

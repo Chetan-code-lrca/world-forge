@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Diagnostic: overfit the action-conditioned DiT on 64 fixed VPT samples."""
+"""Controlled overfit diagnostic for the action-conditioned DiT."""
 
 from __future__ import annotations
 
@@ -19,11 +19,14 @@ from worldforge.training import (
     ActionNormalizer,
     create_split_datasets,
     diffusion_loss,
+    diffusion_model_timestep,
     load_split_episode_ids,
 )
 
-
 NOISE_STEPS = 1000
+DIAGNOSTIC_INTERVAL = 250
+DIAGNOSTIC_SEED = 20261224
+
 BUCKETS = {
     "low": (0, 333),
     "mid": (334, 666),
@@ -35,113 +38,175 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dimension", type=int, default=128)
     parser.add_argument("--heads", type=int, default=4)
+    parser.add_argument("--time-scale", type=float, default=1.0)
     parser.add_argument("--patch-size", type=int, default=5)
     parser.add_argument("--depth", type=int, default=4)
     parser.add_argument("--max-steps", type=int, default=200)
     return parser.parse_args()
 
 
-def print_noise_bucket_diagnostics(
-    model: ActionConditionedDiT,
-    loader: DataLoader,
+def prepare_batch(
+    raw: dict[str, torch.Tensor],
+    device: torch.device,
     latent_normalizer: LatentNormalizer,
     action_normalizer: ActionNormalizer,
-    device: torch.device,
-) -> None:
-    """Measure epsilon loss by timestep bucket and the x_t identity baseline."""
-    model.eval()
-    alpha_bars = torch.cumprod(
-        1.0 - torch.linspace(1e-4, 0.02, NOISE_STEPS, device=device),
-        dim=0,
+) -> dict[str, torch.Tensor]:
+    batch = {
+        key: value.to(device=device, dtype=torch.float32)
+        for key, value in raw.items()
+    }
+    batch["history_latents"] = latent_normalizer.normalize(
+        batch["history_latents"]
     )
+    batch["target_latent"] = latent_normalizer.normalize(
+        batch["target_latent"]
+    )
+    batch["history_actions"] = action_normalizer.normalize(
+        batch["history_actions"]
+    )
+    batch["target_action"] = action_normalizer.normalize(
+        batch["target_action"]
+    )
+    return batch
 
-    totals = {
-        name: {"model": 0.0, "identity": 0.0, "count": 0}
-        for name in BUCKETS
+
+def build_diagnostic_batch(
+    loader: DataLoader,
+    device: torch.device,
+    latent_normalizer: LatentNormalizer,
+    action_normalizer: ActionNormalizer,
+) -> dict[str, torch.Tensor]:
+    """Create one fixed, normalized batch from the same 64 training samples."""
+    batches = [
+        prepare_batch(raw, device, latent_normalizer, action_normalizer)
+        for raw in loader
+    ]
+    return {
+        key: torch.cat([batch[key] for batch in batches], dim=0)
+        for key in batches[0]
     }
 
+
+def build_fixed_diagnostic_noise(
+    batch: dict[str, torch.Tensor],
+    device: torch.device,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Create fixed, balanced timestep buckets and fixed Gaussian noise."""
+    count = batch["target_latent"].shape[0]
+    if count != 64:
+        raise ValueError(f"Expected 64 diagnostic samples, got {count}")
+
+    # 64 deterministic timesteps spanning the complete diffusion schedule.
+    timesteps = torch.linspace(
+        0, NOISE_STEPS - 1, count, device=device
+    ).round().long()
+
     generator = torch.Generator(device=device)
-    generator.manual_seed(20261224)
+    generator.manual_seed(DIAGNOSTIC_SEED)
 
-    with torch.no_grad():
-        for raw in loader:
-            batch = {
-                key: value.to(device=device, dtype=torch.float32)
-                for key, value in raw.items()
-            }
-            batch["history_latents"] = latent_normalizer.normalize(
-                batch["history_latents"]
-            )
-            batch["target_latent"] = latent_normalizer.normalize(
-                batch["target_latent"]
-            )
-            batch["history_actions"] = action_normalizer.normalize(
-                batch["history_actions"]
-            )
-            batch["target_action"] = action_normalizer.normalize(
-                batch["target_action"]
-            )
+    noise = torch.randn(
+        batch["target_latent"].shape,
+        device=device,
+        dtype=batch["target_latent"].dtype,
+        generator=generator,
+    )
+    return timesteps, noise
 
-            target = batch["target_latent"]
-            count = target.shape[0]
-            timesteps = torch.randint(
-                0, NOISE_STEPS, (count,), device=device, generator=generator
-            )
-            noise = torch.randn(
-                target.shape, device=device, dtype=target.dtype,
-                generator=generator,
-            )
 
-            alpha = alpha_bars[timesteps].view(count, 1, 1, 1)
-            noisy_target = alpha.sqrt() * target + (1.0 - alpha).sqrt() * noise
+@torch.no_grad()
+def print_noise_bucket_diagnostics(
+    model: ActionConditionedDiT,
+    batch: dict[str, torch.Tensor],
+    timesteps: torch.Tensor,
+    noise: torch.Tensor,
+    step: int,
+) -> dict[str, dict[str, float]]:
+    """Evaluate fixed samples, timesteps and noise at a training checkpoint."""
+    was_training = model.training
+    model.eval()
 
-            prediction = model(
-                noisy_target,
-                timesteps,
-                batch["history_latents"],
-                batch["history_actions"],
-                batch["target_action"],
-            )
+    target = batch["target_latent"]
+    betas = torch.linspace(
+        1e-4, 0.02, NOISE_STEPS, device=target.device
+    )
+    alpha_bars = torch.cumprod(1.0 - betas, dim=0)
+    alpha = alpha_bars[timesteps].view(-1, 1, 1, 1)
 
-            model_losses = (prediction.float() - noise.float()).square().flatten(1).mean(1)
-            identity_losses = (
-                noisy_target.float() - noise.float()
-            ).square().flatten(1).mean(1)
+    noisy_target = (
+        alpha.sqrt() * target
+        + (1.0 - alpha).sqrt() * noise
+    )
 
-            for name, (lower, upper) in BUCKETS.items():
-                mask = (timesteps >= lower) & (timesteps <= upper)
-                n = int(mask.sum().item())
-                if n:
-                    totals[name]["model"] += float(model_losses[mask].sum().item())
-                    totals[name]["identity"] += float(identity_losses[mask].sum().item())
-                    totals[name]["count"] += n
+    # This is exactly the same normalization helper used by diffusion_loss.
+    model_timesteps = diffusion_model_timestep(timesteps, NOISE_STEPS)
 
-    print("\nNOISE-BUCKET DIAGNOSTICS (epsilon prediction)")
-    for name, values in totals.items():
-        count = values["count"]
-        if not count:
-            print(f"{name}: no samples")
-            continue
-        print(f"{name}: model_loss={values['model'] / count:.6f} (n={count})")
-        if name == "high":
-            print(
-                "high: identity_x_t_loss="
-                f"{values['identity'] / count:.6f} (n={count})"
-            )
+    prediction = model(
+        noisy_target,
+        model_timesteps,
+        batch["history_latents"],
+        batch["history_actions"],
+        batch["target_action"],
+    )
 
-    model.train()
+    model_losses = (
+        prediction.float() - noise.float()
+    ).square().flatten(1).mean(1)
+
+    identity_losses = (
+        noisy_target.float() - noise.float()
+    ).square().flatten(1).mean(1)
+
+    zero_losses = noise.float().square().flatten(1).mean(1)
+
+    results: dict[str, dict[str, float]] = {}
+
+    print(f"\nNOISE-BUCKET DIAGNOSTICS — step {step}")
+    print(
+        f"{'Bucket':<8} {'N':>3} {'Model':>12} "
+        f"{'Identity x_t':>15} {'Zero':>12}"
+    )
+
+    for name, (lower, upper) in BUCKETS.items():
+        mask = (timesteps >= lower) & (timesteps <= upper)
+        count = int(mask.sum().item())
+
+        if count == 0:
+            raise RuntimeError(f"No diagnostic samples in {name} bucket")
+
+        values = {
+            "model": float(model_losses[mask].mean().item()),
+            "identity": float(identity_losses[mask].mean().item()),
+            "zero": float(zero_losses[mask].mean().item()),
+        }
+        results[name] = values
+
+        print(
+            f"{name:<8} {count:>3} "
+            f"{values['model']:>12.6f} "
+            f"{values['identity']:>15.6f} "
+            f"{values['zero']:>12.6f}"
+        )
+
+    if was_training:
+        model.train()
+
+    return results
 
 
 def main() -> None:
     args = parse_args()
 
-    if args.max_steps < 1:
-        raise ValueError("--max-steps must be positive")
+    if not 1 <= args.max_steps <= 5000:
+        raise ValueError("--max-steps must be between 1 and 5000")
+
+    if not np.isfinite(args.time_scale) or args.time_scale <= 0:
+        raise ValueError("--time-scale must be finite and positive")
 
     seed = 42
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
+
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
 
@@ -173,7 +238,11 @@ def main() -> None:
     train_ids = set(
         load_split_episode_ids("data/processed/vpt/splits.json", "train")
     )
-    if stats.get("split") != "train" or set(stats.get("episode_ids", [])) != train_ids:
+
+    if (
+        stats.get("split") != "train"
+        or set(stats.get("episode_ids", [])) != train_ids
+    ):
         raise RuntimeError("Latent statistics do not match the training split")
 
     latent_normalizer = LatentNormalizer.from_state_dict(stats)
@@ -194,7 +263,15 @@ def main() -> None:
         dimension=args.dimension,
         depth=args.depth,
         heads=args.heads,
+        time_scale=args.time_scale,
     ).to(device)
+
+    diagnostic_batch = build_diagnostic_batch(
+        loader, device, latent_normalizer, action_normalizer
+    )
+    diagnostic_timesteps, diagnostic_noise = build_fixed_diagnostic_noise(
+        diagnostic_batch, device
+    )
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=1e-4)
     model.train()
@@ -205,7 +282,16 @@ def main() -> None:
     print(f"Architecture: {model.get_config()}")
     print(f"Noise steps: {NOISE_STEPS}")
     print(f"Maximum optimizer steps: {args.max_steps}")
-    print("Starting overfit diagnostic...")
+    print(f"Diagnostic interval: {DIAGNOSTIC_INTERVAL}")
+    print("Starting controlled overfit diagnostic...")
+
+    print_noise_bucket_diagnostics(
+        model,
+        diagnostic_batch,
+        diagnostic_timesteps,
+        diagnostic_noise,
+        step=0,
+    )
 
     losses: list[float] = []
     step = 0
@@ -219,21 +305,8 @@ def main() -> None:
             if step >= args.max_steps:
                 break
 
-            batch = {
-                key: value.to(device=device, dtype=torch.float32)
-                for key, value in raw.items()
-            }
-            batch["history_latents"] = latent_normalizer.normalize(
-                batch["history_latents"]
-            )
-            batch["target_latent"] = latent_normalizer.normalize(
-                batch["target_latent"]
-            )
-            batch["history_actions"] = action_normalizer.normalize(
-                batch["history_actions"]
-            )
-            batch["target_action"] = action_normalizer.normalize(
-                batch["target_action"]
+            batch = prepare_batch(
+                raw, device, latent_normalizer, action_normalizer
             )
 
             optimizer.zero_grad(set_to_none=True)
@@ -243,7 +316,9 @@ def main() -> None:
                 dtype=torch.float16,
                 enabled=device.type == "cuda",
             ):
-                loss = diffusion_loss(model, batch, noise_steps=NOISE_STEPS)
+                loss = diffusion_loss(
+                    model, batch, noise_steps=NOISE_STEPS
+                )
 
             if not torch.isfinite(loss):
                 raise FloatingPointError(
@@ -261,13 +336,23 @@ def main() -> None:
             if step == 1 or step % 10 == 0:
                 recent = float(np.mean(losses[-10:]))
                 print(
-                    f"step={step:03d} loss={value:.6f} "
+                    f"step={step:04d} loss={value:.6f} "
                     f"recent_10_step_mean={recent:.6f}",
                     flush=True,
                 )
 
+            if step % DIAGNOSTIC_INTERVAL == 0:
+                print_noise_bucket_diagnostics(
+                    model,
+                    diagnostic_batch,
+                    diagnostic_timesteps,
+                    diagnostic_noise,
+                    step=step,
+                )
+
         if device.type == "cuda":
             torch.cuda.synchronize()
+
         elapsed = time.perf_counter() - epoch_start
         print(
             f"epoch={epoch} steps_completed={step} "
@@ -284,19 +369,6 @@ def main() -> None:
     print(f"Final loss:         {losses[-1]:.6f}")
     print(f"Minimum loss:       {min(losses):.6f}")
     print(f"Steps completed:    {step}")
-
-    print_noise_bucket_diagnostics(
-        model,
-        loader,
-        latent_normalizer,
-        action_normalizer,
-        device,
-    )
-
-    if last_mean < 1.0 and last_mean < first_mean:
-        print("RESULT: PASS — loss is below 1.0 and decreasing.")
-    else:
-        print("RESULT: FAIL — stop and diagnose before real training.")
 
 
 if __name__ == "__main__":

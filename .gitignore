@@ -17,3 +17,8 @@ outputs/dit-smoke/
 
 # All local DiT training experiments, metrics and checkpoints
 outputs/dit-*/
+
+# Python packaging artifacts
+*.egg-info/
+build/
+dist/

@@ -3,7 +3,11 @@ import json
 import pytest
 import torch
 from worldforge.dit import ActionConditionedDiT
-from worldforge.training import diffusion_loss, load_split_episode_ids
+from worldforge.training import (
+    diffusion_loss,
+    diffusion_model_timestep,
+    load_split_episode_ids,
+)
 from scripts.create_vpt_splits import create_splits, validate_disjoint_splits
 
 def _episodes():
@@ -63,6 +67,45 @@ def test_diffusion_loss_backpropagates():
     assert torch.isfinite(loss)
     loss.backward()
     assert any(p.grad is not None for p in model.parameters())
+
+
+@pytest.mark.parametrize("prediction_type", ["epsilon", "v"])
+def test_diffusion_loss_supports_prediction_types(prediction_type):
+    torch.manual_seed(7)
+    model = ActionConditionedDiT(
+        latent_channels=2, action_dim=3, history_length=2,
+        patch_size=2, dimension=16, depth=1, heads=4,
+    )
+    batch = {
+        "history_latents": torch.randn(2, 2, 2, 4, 4),
+        "history_actions": torch.randn(2, 1, 3),
+        "target_latent": torch.randn(2, 2, 4, 4),
+        "target_action": torch.randn(2, 3),
+    }
+
+    loss = diffusion_loss(
+        model, batch, noise_steps=8, prediction_type=prediction_type
+    )
+
+    assert torch.isfinite(loss)
+    loss.backward()
+    assert any(parameter.grad is not None for parameter in model.parameters())
+
+
+def test_diffusion_loss_rejects_unknown_prediction_type():
+    model = ActionConditionedDiT(
+        latent_channels=2, action_dim=3, history_length=2,
+        patch_size=2, dimension=16, depth=1, heads=4,
+    )
+    batch = {
+        "history_latents": torch.randn(1, 2, 2, 4, 4),
+        "history_actions": torch.randn(1, 1, 3),
+        "target_latent": torch.randn(1, 2, 4, 4),
+        "target_action": torch.randn(1, 3),
+    }
+
+    with pytest.raises(ValueError, match="prediction_type"):
+        diffusion_loss(model, batch, noise_steps=8, prediction_type="x0")
 
 
 def test_action_normalizer_standardizes_mouse_and_preserves_keyboard():
@@ -429,3 +472,13 @@ def test_run_epoch_rejects_invalid_history_noise_std(noise_std):
             torch.nn.Linear(1, 1), [], None, torch.device("cpu"),
             8, 1.0, history_noise_std=noise_std,
         )
+
+
+
+def test_diffusion_model_timestep_uses_training_normalization():
+    timesteps = torch.tensor([0, 100, 500, 999])
+
+    actual = diffusion_model_timestep(timesteps, noise_steps=1000)
+    expected = timesteps.float() / 999
+
+    assert torch.equal(actual, expected)
