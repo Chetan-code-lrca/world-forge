@@ -35,9 +35,7 @@ VPT video + action annotations
                     VAE decoder
 ```
 
-The intended interactive system will later include a few-step diffusion sampler,
-autoregressive prediction, and a React/WebRTC playground. These are future
-milestones and are not currently claimed as implemented.
+The implementation now includes deterministic DDIM sampling for one-step latent prediction. Autoregressive rollout, few-step optimization or consistency distillation, and the React/WebRTC playground remain future milestones.
 
 ## Implemented components
 
@@ -56,6 +54,8 @@ milestones and are not currently claimed as implemented.
 - Optional Gaussian noise augmentation on historical latent inputs during training.
 - A small-subset overfit diagnostic for checking whether the DiT optimization
   pipeline can reduce its training loss.
+- Deterministic DDIM next-latent inference with checkpoint loading and input validation.
+- Paired action-ablation evaluation tooling for true, zero, shuffled, and yaw-flipped actions.
 - Unit and integration tests for normalization, data handling, and training logic.
 - VAE reconstruction evaluation tooling.
 
@@ -135,13 +135,15 @@ See [DiT training documentation](docs/dit-training.md).
 - Validation epsilon-prediction MSE loss.
 - Best-checkpoint selection using validation loss.
 - Small-subset overfit diagnostic.
+- Deterministic DDIM single-step latent sampling.
+- Teacher-forced paired action-ablation evaluation.
 - VAE reconstruction evaluation tooling.
 
 The training history records train and validation losses. Validation loss is
 stochastic because diffusion noise and timesteps are sampled; small changes
 between evaluations should not be treated as definitive improvements.
 
-### Planned after sampling and paired generation are available
+### Planned after autoregressive generation is available
 
 - PSNR and SSIM for paired generated/reference frames.
 - LPIPS for perceptual frame similarity.
@@ -261,7 +263,7 @@ establish full-dataset training quality or generation quality.
 | Historical-latent noise augmentation | Implemented and tested |
 | Small-subset DiT overfit diagnostic | Passed |
 | Five-epoch real-data DiT training baseline | Completed; generation quality not yet evaluated |
-| DDIM sampling | Pending |
+| Single-step DDIM latent sampling | Implemented and unit-tested |
 | Autoregressive rollout | Pending |
 | Left/right camera controllability | Pending |
 | 30+ frame object consistency | Pending |
