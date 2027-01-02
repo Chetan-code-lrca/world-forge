@@ -3,8 +3,10 @@
 
 from __future__ import annotations
 
+import argparse
 import math
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import torch
@@ -24,22 +26,119 @@ SPLITS = Path("data/processed/vpt/splits.json")
 LATENT_ROOT = Path("data/processed/vpt/latents")
 CHECKPOINT_PATH = Path("outputs/dit-a6-training/best.pt")
 
-# The checkpoint does not store this value. 1000 is the train_dit.py default.
-NOISE_STEPS = 1000
-
-# The repository normalizes action dimensions 0 and 1 as mouse deltas.
-# Dimension 1 is camera yaw (docs/action-schema.md).
 YAW_ACTION_INDEX = 1
-
 BASE_SEED = 20261224
 STRONG_TURN_QUANTILE = 0.75
 
 CONDITIONS = ("true", "zero", "shuffled", "yaw_flipped")
-BUCKETS = {
-    "low": (0, 333),
-    "mid": (334, 666),
-    "high": (667, 999),
-}
+DIFFUSION_KEYS = ("noise_steps", "beta_start", "beta_end", "prediction_type")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--noise-steps", type=int, default=None)
+    parser.add_argument("--beta-start", type=float, default=None)
+    parser.add_argument("--beta-end", type=float, default=None)
+    parser.add_argument(
+        "--prediction-type",
+        choices=("epsilon", "v"),
+        default=None,
+    )
+    return parser
+
+
+def validate_diffusion_config(config: dict[str, Any]) -> dict[str, Any]:
+    missing = [key for key in DIFFUSION_KEYS if key not in config]
+    if missing:
+        raise ValueError(
+            "Incomplete diffusion configuration; missing: "
+            + ", ".join(missing)
+        )
+
+    noise_steps = config["noise_steps"]
+    beta_start = config["beta_start"]
+    beta_end = config["beta_end"]
+    prediction_type = config["prediction_type"]
+
+    if isinstance(noise_steps, bool) or not isinstance(noise_steps, int):
+        raise ValueError("noise_steps must be an integer")
+    if noise_steps < 2:
+        raise ValueError("noise_steps must be >= 2")
+    if not isinstance(beta_start, (int, float)) or isinstance(beta_start, bool):
+        raise ValueError("beta_start must be numeric")
+    if not isinstance(beta_end, (int, float)) or isinstance(beta_end, bool):
+        raise ValueError("beta_end must be numeric")
+    if not 0.0 < beta_start < beta_end < 1.0:
+        raise ValueError("Require 0 < beta_start < beta_end < 1")
+    if prediction_type not in ("epsilon", "v"):
+        raise ValueError("prediction_type must be 'epsilon' or 'v'")
+
+    return {
+        "noise_steps": noise_steps,
+        "beta_start": float(beta_start),
+        "beta_end": float(beta_end),
+        "prediction_type": prediction_type,
+    }
+
+
+def resolve_diffusion_config(
+    checkpoint: dict[str, Any],
+    overrides: argparse.Namespace,
+) -> tuple[dict[str, Any], bool]:
+    """Resolve settings; legacy checkpoints require all four explicit values."""
+    supplied = {
+        "noise_steps": overrides.noise_steps,
+        "beta_start": overrides.beta_start,
+        "beta_end": overrides.beta_end,
+        "prediction_type": overrides.prediction_type,
+    }
+
+    stored = checkpoint.get("diffusion_config")
+    if stored is None:
+        missing = [key for key, value in supplied.items() if value is None]
+        if missing:
+            raise ValueError(
+                "Legacy checkpoint has no diffusion_config. Supply all four "
+                "explicit options: --noise-steps, --beta-start, --beta-end, "
+                "--prediction-type. Missing: " + ", ".join(missing)
+            )
+        return validate_diffusion_config(supplied), True
+
+    resolved = validate_diffusion_config(stored)
+    conflicts = [
+        key
+        for key, value in supplied.items()
+        if value is not None and value != resolved[key]
+    ]
+    if conflicts:
+        raise ValueError(
+            "CLI overrides conflict with checkpoint diffusion_config: "
+            + ", ".join(conflicts)
+        )
+    return resolved, False
+
+
+def make_timestep_buckets(
+    noise_steps: int,
+) -> dict[str, tuple[int, int]]:
+    """Split valid timestep indices into three balanced inclusive ranges."""
+    if noise_steps < 2:
+        raise ValueError("noise_steps must be >= 2")
+
+    boundaries = [
+        (index * noise_steps) // 3
+        for index in range(4)
+    ]
+    names = ("low", "mid", "high")
+    buckets: dict[str, tuple[int, int]] = {}
+
+    for index, name in enumerate(names):
+        lower = boundaries[index]
+        upper_exclusive = boundaries[index + 1]
+        if lower < upper_exclusive:
+            buckets[name] = (lower, upper_exclusive - 1)
+
+    return buckets
 
 
 def set_seed(seed: int) -> None:
@@ -49,15 +148,14 @@ def set_seed(seed: int) -> None:
         torch.cuda.manual_seed_all(seed)
 
 
-def get_timestep_for_seed(seed: int, device: torch.device) -> int:
+def get_timestep_for_seed(
+    seed: int,
+    device: torch.device,
+    noise_steps: int,
+) -> int:
     """Peek at the timestep diffusion_loss will draw, then reset the RNG."""
     set_seed(seed)
-    timestep = torch.randint(
-        0,
-        NOISE_STEPS,
-        (1,),
-        device=device,
-    )
+    timestep = torch.randint(0, noise_steps, (1,), device=device)
     return int(timestep.item())
 
 
@@ -119,11 +217,11 @@ def normalize_actions(
 def evaluate_one_sample(
     model: ActionConditionedDiT,
     latent_normalizer: LatentNormalizer,
-    action_normalizer: ActionNormalizer,
     raw_sample: dict[str, torch.Tensor],
     condition_actions: dict[str, tuple[torch.Tensor, torch.Tensor]],
     sample_seed: int,
     device: torch.device,
+    diffusion_config: dict[str, Any],
 ) -> tuple[int, dict[str, float]]:
     """Evaluate all conditions with identical training-function noise/timestep."""
     history_latents = raw_sample["history_latents"].unsqueeze(0).to(
@@ -140,7 +238,11 @@ def evaluate_one_sample(
     history_latents = latent_normalizer.normalize(history_latents)
     target_latent = latent_normalizer.normalize(target_latent)
 
-    timestep = get_timestep_for_seed(sample_seed, device)
+    timestep = get_timestep_for_seed(
+        sample_seed,
+        device,
+        diffusion_config["noise_steps"],
+    )
     losses: dict[str, float] = {}
 
     for condition in CONDITIONS:
@@ -153,8 +255,7 @@ def evaluate_one_sample(
             "target_action": target_action,
         }
 
-        # diffusion_loss itself draws timestep and noise. Resetting the RNG
-        # before each condition makes both draws identical for this sample.
+        # Resetting RNG makes timestep and noise identical for each condition.
         set_seed(sample_seed)
 
         with torch.no_grad():
@@ -166,7 +267,10 @@ def evaluate_one_sample(
                 loss = diffusion_loss(
                     model,
                     batch,
-                    noise_steps=NOISE_STEPS,
+                    noise_steps=diffusion_config["noise_steps"],
+                    beta_start=diffusion_config["beta_start"],
+                    beta_end=diffusion_config["beta_end"],
+                    prediction_type=diffusion_config["prediction_type"],
                 )
 
         value = float(loss.float().item())
@@ -190,6 +294,7 @@ def print_results(
     timesteps: np.ndarray,
     losses: dict[str, np.ndarray],
     strong_turn_mask: np.ndarray,
+    buckets: dict[str, tuple[int, int]],
 ) -> None:
     scopes = {
         "all_validation": np.ones(len(timesteps), dtype=bool),
@@ -209,7 +314,7 @@ def print_results(
     print("-" * 88)
 
     for scope_name, scope_mask in scopes.items():
-        for bucket_name, (lower, upper) in BUCKETS.items():
+        for bucket_name, (lower, upper) in buckets.items():
             mask = (
                 scope_mask
                 & (timesteps >= lower)
@@ -245,7 +350,9 @@ def print_results(
                 )
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    args = build_parser().parse_args(argv)
+
     for path in (MANIFEST, SPLITS, LATENT_ROOT, CHECKPOINT_PATH):
         if not path.exists():
             raise FileNotFoundError(path)
@@ -255,6 +362,11 @@ def main() -> None:
         map_location="cpu",
         weights_only=True,
     )
+    diffusion_config, legacy_override = resolve_diffusion_config(
+        checkpoint,
+        args,
+    )
+    buckets = make_timestep_buckets(diffusion_config["noise_steps"])
 
     print("CHECKPOINT")
     print(f"Path: {CHECKPOINT_PATH}")
@@ -266,10 +378,13 @@ def main() -> None:
     )
     print(f"Model config: {checkpoint['model_config']}")
     print(f"Recorded history noise std: {checkpoint.get('history_noise_std')}")
-    print(
-        f"Noise steps used here: {NOISE_STEPS} "
-        "(train_dit.py default; original run value is not stored in checkpoint)"
-    )
+    print(f"Resolved diffusion config: {diffusion_config}")
+    if legacy_override:
+        print(
+            "WARNING: UNVERIFIED LEGACY OVERRIDE. The checkpoint does not "
+            "record its original diffusion configuration."
+        )
+
     print(
         f"Yaw action index: {YAW_ACTION_INDEX} "
         "(action[1] = camera yaw per action schema)"
@@ -290,7 +405,6 @@ def main() -> None:
     model.to(device)
     model.eval()
 
-    # Use the repository's own split constructor, not manual episode lists.
     train_data, validation_data = create_split_datasets(
         MANIFEST,
         SPLITS,
@@ -311,7 +425,6 @@ def main() -> None:
         num_workers=0,
     )
 
-    # Donor actions are collected exclusively from loader outputs.
     raw = collect_validation_loader_outputs(validation_loader)
     sample_count = raw["target_action"].shape[0]
 
@@ -330,8 +443,6 @@ def main() -> None:
     if not 0 <= YAW_ACTION_INDEX < action_dim:
         raise ValueError("YAW_ACTION_INDEX is outside the action vector")
 
-    # Define strong turns using the upper quartile of non-zero absolute
-    # raw target mouse-yaw values in the validation loader.
     raw_target_yaw = raw["target_action"][:, YAW_ACTION_INDEX].abs()
     nonzero_yaw = raw_target_yaw[raw_target_yaw > 0]
 
@@ -354,24 +465,20 @@ def main() -> None:
     print("\nSTRONG-TURN DEFINITION")
     print(
         f"Threshold: abs(raw target yaw) >= {strong_threshold:.8f} "
-        f"(75th percentile of non-zero validation target yaw)"
+        "(75th percentile of non-zero validation target yaw)"
     )
     print(
         f"Strong-turn samples: {int(strong_turn_mask.sum()):,} "
         f"/ {sample_count:,}"
     )
 
-    # Derange sample indices so every shuffled donor is another sample.
     donor_indices = make_derangement(sample_count, BASE_SEED + 1)
 
-    # Prepare raw yaw-flipped actions BEFORE applying ActionNormalizer.
     flipped_history_raw = raw["history_actions"].clone()
     flipped_target_raw = raw["target_action"].clone()
     flipped_history_raw[..., YAW_ACTION_INDEX] *= -1.0
     flipped_target_raw[..., YAW_ACTION_INDEX] *= -1.0
 
-    # Normalize the true, shuffled, and yaw-flipped actions with the
-    # checkpoint's exact training ActionNormalizer.
     true_history, true_target = normalize_actions(
         raw["history_actions"],
         raw["target_action"],
@@ -391,7 +498,6 @@ def main() -> None:
         device,
     )
 
-    # "zero" means zero in normalized action space.
     zero_history = torch.zeros_like(true_history)
     zero_target = torch.zeros_like(true_target)
 
@@ -411,10 +517,7 @@ def main() -> None:
     for index in range(sample_count):
         raw_sample = {
             key: raw[key][index]
-            for key in (
-                "history_latents",
-                "target_latent",
-            )
+            for key in ("history_latents", "target_latent")
         }
 
         condition_actions = {
@@ -439,11 +542,11 @@ def main() -> None:
         timestep, sample_losses = evaluate_one_sample(
             model=model,
             latent_normalizer=latent_normalizer,
-            action_normalizer=action_normalizer,
             raw_sample=raw_sample,
             condition_actions=condition_actions,
             sample_seed=BASE_SEED + 10_000 + index,
             device=device,
+            diffusion_config=diffusion_config,
         )
 
         timestep_results[index] = timestep
@@ -457,16 +560,15 @@ def main() -> None:
         timestep_results,
         loss_results,
         strong_turn_mask,
+        buckets,
     )
 
     print("\nUNVERIFIED / LIMITATIONS")
+    if legacy_override:
+        print("- Diffusion settings were supplied manually, not verified from A6.")
     print(
-        "- The checkpoint does not record the original noise_steps; "
-        "this run uses the CLI default of 1000."
-    )
-    print(
-        "- The repository identifies action dimensions 0 and 1 as mouse "
-        "deltas dimension 0 is pitch and dimension 1 is yaw per the action schema."
+        "- Action dimensions 0 and 1 are mouse deltas; dimension 0 is pitch "
+        "and dimension 1 is yaw per the action schema."
     )
     print(
         "- This is teacher-forced one-step evaluation, not autoregressive "
