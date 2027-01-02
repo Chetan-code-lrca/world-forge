@@ -497,6 +497,12 @@ def train(
                     "latent_normalizer": latent_normalizer.state_dict(),
                     "history_noise_std": history_noise_std,
                     "prediction_type": prediction_type,
+                    "diffusion_config": {
+                        "noise_steps": noise_steps,
+                        "beta_start": 1e-4,
+                        "beta_end": 2e-2,
+                        "prediction_type": prediction_type,
+                    },
                     "epoch": epoch,
                     "train_loss": train_loss,
                     "validation_loss": val_loss,
@@ -526,4 +532,7 @@ def train(
         "latent_stats": str(latent_stats_path),
         "history_noise_std": history_noise_std,
         "prediction_type": prediction_type,
+        "noise_steps": noise_steps,
+        "beta_start": 1e-4,
+        "beta_end": 2e-2,
     }
