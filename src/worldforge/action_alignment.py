@@ -15,7 +15,7 @@ def aggregate_actions(
     source_frames: int,
     temporal_group_size: int = 4,
 ) -> NDArray[np.float32]:
-    """Aggregate VPT frame transitions into latent-transition actions.
+    """Aggregate frame-rate actions into one action per latent transition.
 
     VAE temporal layout:
       latent[0]: initial source frame
@@ -26,16 +26,22 @@ def aggregate_actions(
     VPT convention:
       action[i] produces frame[i + 1].
 
-    Camera deltas are summed to preserve net movement.
-    Binary controls are averaged to preserve activation fraction.
-
-    The final Parquet action row is excluded because it does not
-    correspond to a frame-to-next-frame transition.
+    Camera deltas are summed to preserve net movement. Binary controls
+    are averaged to preserve activation fraction. The final Parquet row
+    is excluded because it has no following source frame.
     """
-    if isinstance(source_frames, bool) or source_frames < 2:
+    if (
+        isinstance(source_frames, bool)
+        or not isinstance(source_frames, (int, np.integer))
+        or source_frames < 2
+    ):
         raise ValueError("source_frames must be an integer >= 2")
 
-    if isinstance(temporal_group_size, bool) or temporal_group_size < 1:
+    if (
+        isinstance(temporal_group_size, bool)
+        or not isinstance(temporal_group_size, (int, np.integer))
+        or temporal_group_size < 1
+    ):
         raise ValueError("temporal_group_size must be an integer >= 1")
 
     values = np.asarray(actions, dtype=np.float32)
