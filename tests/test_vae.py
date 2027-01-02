@@ -140,3 +140,41 @@ def test_existing_output_requires_overwrite(fake_environment):
         encoder.encode_video(video, output)
 
     assert marker.read_text() == "preserve"
+
+
+
+def test_existing_temporary_directory_is_never_deleted(fake_environment):
+    encoder, video, tmp_path, state = fake_environment
+    output = tmp_path / "episode"
+    stale = tmp_path / "episode.tmp"
+    stale.mkdir()
+    marker = stale / "marker.txt"
+    marker.write_text("another run owns this directory")
+
+    metadata = encoder.encode_video(video, output)
+
+    assert metadata["latent_frames"] == 3
+    assert marker.read_text() == "another run owns this directory"
+    assert output.is_dir()
+
+
+def test_overwrite_preserves_old_output_when_encoding_fails(
+    fake_environment, monkeypatch
+):
+    encoder, video, tmp_path, state = fake_environment
+    output = tmp_path / "episode"
+    output.mkdir()
+    marker = output / "keep.txt"
+    marker.write_text("last valid encoding")
+
+    def fail_encoder(*args, **kwargs):
+        raise RuntimeError("simulated encoder failure")
+
+    monkeypatch.setattr(encoder.vae, "__call__", fail_encoder)
+    # FakeVAE is invoked through encoder.encoder, which is itself.
+    monkeypatch.setattr(encoder.vae.encoder, "__call__", fail_encoder)
+
+    with pytest.raises(RuntimeError, match="simulated encoder failure"):
+        encoder.encode_video(video, output, overwrite=True)
+
+    assert marker.read_text() == "last valid encoding"
