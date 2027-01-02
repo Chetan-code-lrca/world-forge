@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import uuid
 from pathlib import Path
 from typing import Literal
 
@@ -87,11 +88,12 @@ class WanVAEEncoder:
             raise ValueError(f"Invalid video dimensions: {width}x{height}")
 
         output_dir.parent.mkdir(parents=True, exist_ok=True)
-        temporary_dir = output_dir.with_name(output_dir.name + ".tmp")
-
-        if temporary_dir.exists():
-            shutil.rmtree(temporary_dir)
-        temporary_dir.mkdir(parents=True)
+        # Use a unique sibling directory. A stale or concurrent encoder run
+        # must never have its temporary output deleted by this invocation.
+        temporary_dir = output_dir.with_name(
+            f"{output_dir.name}.tmp-{uuid.uuid4().hex}"
+        )
+        temporary_dir.mkdir(parents=False, exist_ok=False)
 
         frame_count = 0
         processed_frame_count = 0
@@ -222,10 +224,25 @@ class WanVAEEncoder:
                 encoding="utf-8",
             )
 
-            # Replace existing output only after successful encoding.
+            # Publish a complete encoding without deleting the last valid
+            # output first. os.replace is atomic for directories when the
+            # destination does not exist; replacing a non-empty directory is
+            # not portable, so preserve it via a rollback-capable backup.
             if output_dir.exists():
-                shutil.rmtree(output_dir)
-            temporary_dir.rename(output_dir)
+                if not overwrite:
+                    raise FileExistsError(f"Output already exists: {output_dir}")
+                backup_dir = output_dir.with_name(
+                    f"{output_dir.name}.backup-{uuid.uuid4().hex}"
+                )
+                output_dir.rename(backup_dir)
+                try:
+                    temporary_dir.rename(output_dir)
+                except Exception:
+                    backup_dir.rename(output_dir)
+                    raise
+                shutil.rmtree(backup_dir)
+            else:
+                temporary_dir.rename(output_dir)
 
             return metadata
 
