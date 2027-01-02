@@ -35,7 +35,7 @@ VPT video + action annotations
                     VAE decoder
 ```
 
-The implementation now includes deterministic DDIM sampling for one-step latent prediction. Autoregressive rollout, few-step optimization or consistency distillation, and the React/WebRTC playground remain future milestones.
+The implementation includes deterministic single-step DDIM sampling for next-latent prediction and paired teacher-forced action-ablation evaluation. Autoregressive rollout, few-step optimization or consistency distillation, and the React/WebRTC playground remain future milestones.
 
 ## Implemented components
 
@@ -113,19 +113,13 @@ Before training:
 The default historical-latent noise standard deviation is `0.01`. It can be
 disabled with `--history-noise-std 0`.
 
-A five-epoch real-data training run completed on an NVIDIA RTX 4050 Laptop GPU
-with batch size 2 and 17,267 training / 2,432 validation sequence samples.
-Training loss decreased from 0.749031 to 0.708946, and validation loss decreased
-from 0.719835 to 0.706487. The best checkpoint and per-epoch history were saved
-locally under `outputs/dit-a5-training/`. This verifies the training pipeline
-on the selected real-data splits; it does not establish visual generation
-quality, camera-action controllability, or long-rollout consistency.
+The latest documented real-data run used the `dit-b1` configuration for eight epochs on an NVIDIA RTX 4050 Laptop GPU, with batch size 2 and 17,267 training / 2,432 validation sequence samples. Training loss ended at 0.116025 and the best validation loss was 0.105218 at epoch 8. The checkpoint and history remain local under `outputs/dit-b1/`. This verifies completion of the configured training run; it does not establish visual generation quality, camera-action controllability, or long-rollout consistency. Earlier training baselines are historical experiments, not the current best checkpoint.
 
 The separate 200-step overfit diagnostic on 64 fixed samples also passed its
 bounded optimization criterion. See [DiT training documentation](docs/dit-training.md)
 for both experiment records and their limitations.
 
-See [DiT training documentation](docs/dit-training.md).
+See [DiT training documentation](docs/dit-training.md), [evaluation record](docs/evaluation.md), [project report](docs/report.md), and [review/viva pack](docs/review-pack.md).
 
 ## Evaluation status and metrics
 
@@ -157,8 +151,8 @@ Accuracy, precision, recall, and F1 are classification metrics. They are not
 direct metrics for the current continuous diffusion-noise regression objective.
 They may become relevant if a separate action-recognition evaluator is added.
 
-No PSNR, SSIM, LPIPS, FVD, action-adherence, or long-rollout consistency scores
-are currently claimed.
+No PSNR, SSIM, LPIPS, FVD, visual action-adherence, or long-rollout consistency scores
+are currently claimed. The 2027-01-02 `dit-b1` teacher-forced ablation showed weak and inconsistent yaw-flip sensitivity; reliable action conditioning is not demonstrated. See [evaluation record](docs/evaluation.md).
 
 ## Setup
 
@@ -262,8 +256,9 @@ establish full-dataset training quality or generation quality.
 | Training-only action normalization | Implemented and tested |
 | Historical-latent noise augmentation | Implemented and tested |
 | Small-subset DiT overfit diagnostic | Passed |
-| Five-epoch real-data DiT training baseline | Completed; generation quality not yet evaluated |
+| Eight-epoch `dit-b1` real-data DiT training | Completed; generation quality and controllability not established |
 | Single-step DDIM latent sampling | Implemented and unit-tested |
+| Teacher-forced paired action ablation | Implemented; weak/inconsistent action sensitivity in `dit-b1` diagnostic |
 | Autoregressive rollout | Pending |
 | Left/right camera controllability | Pending |
 | 30+ frame object consistency | Pending |
